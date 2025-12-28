@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Scribble Royale</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { touch-action: none; background-color: #f0f2f5; }
+        canvas { touch-action: none; cursor: crosshair; image-rendering: pixelated; }
+        .custom-scroll::-webkit-scrollbar { width: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .share-toast { transition: opacity 0.3s ease; }
+        .status-badge { transition: all 0.3s ease; }
+    </style>
+</head>
+<body class="h-screen flex flex-col font-sans overflow-hidden">
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] bg-gray-800 text-white px-6 py-2 rounded-full text-sm font-medium opacity-0 pointer-events-none share-toast">
+        Link copied to clipboard!
+    </div>
+
+    <!-- Login/Lobby Screen -->
+    <div id="lobby-screen" class="fixed inset-0 z-50 bg-indigo-600 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
+            <h1 class="text-4xl font-black text-center text-indigo-600 mb-8">SCRIBBLE</h1>
+            <div class="space-y-4">
+                <input type="text" id="username-input" placeholder="Your Name" class="w-full p-4 border-2 border-gray-200 rounded-xl focus:border-indigo-500 outline-none text-lg">
+                <input type="text" id="room-input" placeholder="Room ID (e.g. funny-cats)" class="w-full p-4 border-2 border-gray-200 rounded-xl focus:border-indigo-500 outline-none text-lg uppercase">
+                <button id="join-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-4 rounded-xl transition-all text-xl shadow-lg">
+                    Join Game
+                </button>
+            </div>
+            <p class="mt-6 text-gray-500 text-center text-sm">Draw and guess with friends in real-time!</p>
+        </div>
+    </div>
+
+    <!-- Main Game UI -->
+    <header class="bg-white border-b px-6 py-3 flex justify-between items-center shadow-sm">
+        <div class="flex items-center gap-4">
+            <div class="text-2xl font-black text-indigo-600">SCRIBBLE</div>
+            <div id="game-info" class="hidden sm:flex items-center gap-2 text-gray-500 font-medium border-l pl-4">
+                <span>Room: <span id="display-room-id" class="text-indigo-600 font-bold">---</span></span>
+                <button id="share-room-btn" class="ml-2 p-1.5 hover:bg-indigo-50 text-indigo-500 rounded-lg transition-colors border border-indigo-100 flex items-center gap-1 text-xs">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M15 8a3 3 0 10-2.977-2.63l-4.94 2.47a3 3 0 100 4.319l4.94 2.47a3 3 0 10.895-1.789l-4.94-2.47a3.027 3.027 0 000-.74l4.94-2.47C13.456 7.68 14.19 8 15 8z" />
+                    </svg>
+                    Invite
+                </button>
+            </div>
+        </div>
+        <div class="flex items-center gap-6">
+            <div id="timer-display" class="text-2xl font-mono font-bold text-orange-500 bg-orange-50 px-3 py-1 rounded-lg">60</div>
+            <div class="flex flex-col items-center">
+                <div id="word-display" class="text-xl font-bold tracking-[0.3em] uppercase text-gray-700">_ _ _ _ _</div>
+                <div id="hint-text" class="text-[10px] text-indigo-400 font-bold uppercase mt-1"></div>
+            </div>
+        </div>
+        <div id="user-display" class="font-bold text-gray-700 bg-gray-100 px-3 py-1 rounded-lg text-sm">---</div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden p-4 gap-4">
+        <!-- Sidebar: Players -->
+        <aside class="w-48 bg-white rounded-2xl shadow-sm border p-4 flex flex-col gap-3 overflow-y-auto hidden md:flex">
+            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Players</h3>
+            <div id="players-list" class="space-y-2"></div>
+        </aside>
+
+        <!-- Center: Drawing Area -->
+        <section class="flex-1 flex flex-col gap-4">
+            <div class="flex-1 bg-white rounded-2xl shadow-inner border relative overflow-hidden" id="canvas-container">
+                <canvas id="paint-canvas" class="w-full h-full bg-white"></canvas>
+                
+                <!-- Game Start Overlay -->
+                <div id="game-overlay" class="absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center z-10 hidden">
+                    <h2 class="text-3xl font-black text-indigo-600 mb-4">Ready to start?</h2>
+                    <p id="overlay-status" class="text-gray-500 mb-8">Waiting for room owner to start the game...</p>
+                    <button id="start-game-btn" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-8 rounded-xl transition-all shadow-lg scale-110">
+                        START GAME
+                    </button>
+                </div>
+
+                <div id="drawer-tools" class="absolute bottom-4 left-1/2 -translate-x-1/2 bg-white/90 backdrop-blur shadow-xl border rounded-full px-6 py-3 flex items-center gap-4 hidden">
+                    <div class="flex gap-2 border-r pr-4">
+                        <button onclick="setBrushColor('#000000')" class="w-8 h-8 rounded-full bg-black ring-2 ring-offset-2 ring-transparent hover:ring-gray-300"></button>
+                        <button onclick="setBrushColor('#ef4444')" class="w-8 h-8 rounded-full bg-red-500"></button>
+                        <button onclick="setBrushColor('#3b82f6')" class="w-8 h-8 rounded-full bg-blue-500"></button>
+                        <button onclick="setBrushColor('#22c55e')" class="w-8 h-8 rounded-full bg-green-500"></button>
+                        <button onclick="setBrushColor('#ffffff')" class="w-8 h-8 rounded-full bg-white border ring-1 ring-gray-200"></button>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="brush-size" min="2" max="40" value="5" class="w-24 accent-indigo-600">
+                    </div>
+                    <button onclick="clearCanvasSignal()" class="ml-4 text-xs font-bold text-red-500 hover:bg-red-50 px-3 py-1 rounded-full">CLEAR</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right: Chat -->
+        <aside class="w-80 flex flex-col gap-4">
+            <div class="flex-1 bg-white rounded-2xl shadow-sm border flex flex-col overflow-hidden">
+                <div class="p-4 border-b bg-gray-50 font-bold text-gray-600 flex justify-between items-center">
+                    <span>Guesses & Chat</span>
+                    <span id="role-tag" class="text-[10px] px-2 py-0.5 bg-indigo-100 text-indigo-600 rounded-full"></span>
+                </div>
+                <div id="chat-messages" class="flex-1 overflow-y-auto p-4 space-y-2 custom-scroll"></div>
+                <form id="guess-form" class="p-4 border-t bg-white flex gap-2">
+                    <input type="text" id="guess-input" placeholder="Type your guess..." class="flex-1 bg-gray-100 p-3 rounded-xl outline-none focus:ring-2 ring-indigo-500 text-sm">
+                    <button type="submit" class="bg-indigo-600 text-white p-3 rounded-xl hover:bg-indigo-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-8.707l-3-3a1 1 0 00-1.414 1.414L10.586 9H7a1 1 0 100 2h3.586l-1.293 1.293a1 1 0 101.414 1.414l3-3a1 1 0 000-1.414z" /></svg>
+                    </button>
+                </form>
+            </div>
+        </aside>
+    </main>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, updateDoc, serverTimestamp, addDoc, query, getDocs } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'scribble-game';
+
+        let currentUser = null;
+        let currentRoomId = null;
+        let isDrawing = false;
+        let amIDrawer = false;
+        let amIOwner = false;
+        let currentWord = "";
+        let brushColor = "#000000";
+        let lastPos = { x: 0, y: 0 };
+        const words = ["Elephant", "Pizza", "Eiffel Tower", "SpongeBob", "Computer", "Volcano", "Rainbow", "Library", "Guitar", "Snowman", "Taco", "Batman", "Pineapple", "Spaceship", "Kangaroo"];
+
+        const lobbyScreen = document.getElementById('lobby-screen');
+        const usernameInput = document.getElementById('username-input');
+        const roomInput = document.getElementById('room-input');
+        const joinBtn = document.getElementById('join-btn');
+        const displayRoomId = document.getElementById('display-room-id');
+        const userDisplay = document.getElementById('user-display');
+        const playersList = document.getElementById('players-list');
+        const chatMessages = document.getElementById('chat-messages');
+        const guessForm = document.getElementById('guess-form');
+        const guessInput = document.getElementById('guess-input');
+        const timerDisplay = document.getElementById('timer-display');
+        const wordDisplay = document.getElementById('word-display');
+        const drawerTools = document.getElementById('drawer-tools');
+        const shareBtn = document.getElementById('share-room-btn');
+        const toast = document.getElementById('toast');
+        const gameOverlay = document.getElementById('game-overlay');
+        const startGameBtn = document.getElementById('start-game-btn');
+        const overlayStatus = document.getElementById('overlay-status');
+        const roleTag = document.getElementById('role-tag');
+        const canvas = document.getElementById('paint-canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Check for URL room parameter
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('room')) roomInput.value = params.get('room').toUpperCase();
+
+        const initAuth = async () => {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await signInAnonymously(auth);
+            }
+        };
+
+        onAuthStateChanged(auth, (user) => {
+            currentUser = user;
+            if (user) userDisplay.innerText = "Ready to Join";
+        });
+        initAuth();
+
+        shareBtn.addEventListener('click', () => {
+            if (!currentRoomId) return;
+            const url = new URL(window.location.href);
+            url.searchParams.set('room', currentRoomId);
+            const textArea = document.createElement("textarea");
+            textArea.value = url.toString();
+            document.body.appendChild(textArea);
+            textArea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textArea);
+            showToast("Invite link copied!");
+        });
+
+        function showToast(message) {
+            toast.innerText = message;
+            toast.style.opacity = "1";
+            setTimeout(() => { toast.style.opacity = "0"; }, 3000);
+        }
+
+        async function joinGame() {
+            if (!currentUser) return;
+            const name = usernameInput.value.trim() || "Guest";
+            const roomId = roomInput.value.trim().toLowerCase() || 'default-room';
+            currentRoomId = roomId;
+
+            displayRoomId.innerText = roomId.toUpperCase();
+            userDisplay.innerText = name;
+            lobbyScreen.classList.add('hidden');
+
+            const gameRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId);
+            const gameSnap = await getDoc(gameRef);
+            
+            // First one in is the owner
+            if (!gameSnap.exists()) {
+                await setDoc(gameRef, {
+                    ownerId: currentUser.uid,
+                    drawerId: currentUser.uid,
+                    word: words[Math.floor(Math.random() * words.length)],
+                    timeLeft: 60,
+                    status: 'waiting',
+                    canvasData: null
+                });
+                amIOwner = true;
+            } else {
+                if (gameSnap.data().ownerId === currentUser.uid) amIOwner = true;
+            }
+
+            roleTag.innerText = amIOwner ? 'Room Owner' : 'Player';
+
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_players`, currentUser.uid), { 
+                name, score: 0, joinedAt: serverTimestamp() 
+            });
+
+            setupListeners();
+            resizeCanvas();
+        }
+
+        function getHint(word, timeLeft) {
+            // Reveal letters at 40s and 20s
+            if (timeLeft > 40) return "Hint reveals soon...";
+            let revealedCount = timeLeft <= 20 ? 2 : 1;
+            let hint = word[0] + " ";
+            for (let i = 1; i < word.length; i++) {
+                if (i < revealedCount) hint += word[i] + " ";
+                else if (word[i] === ' ') hint += "  ";
+                else hint += "_ ";
+            }
+            return `Hint: ${hint}`;
+        }
+
+        function setupListeners() {
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_players`), (snap) => {
+                playersList.innerHTML = '';
+                snap.docs.forEach(docSnap => {
+                    const data = docSnap.data();
+                    const el = document.createElement('div');
+                    el.className = `flex flex-col p-2 rounded-lg ${docSnap.id === currentUser.uid ? 'bg-indigo-50 border border-indigo-200' : 'bg-gray-50'}`;
+                    el.innerHTML = `<span class="text-sm font-bold text-gray-700">${data.name}</span><span class="text-xs text-gray-400">${data.score} pts</span>`;
+                    playersList.appendChild(el);
+                });
+            });
+
+            onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId), (snap) => {
+                if (!snap.exists()) return;
+                const data = snap.data();
+                timerDisplay.innerText = data.timeLeft;
+                currentWord = data.word;
+                amIDrawer = (data.drawerId === currentUser.uid);
+                
+                if (data.status === 'waiting') {
+                    gameOverlay.classList.remove('hidden');
+                    if (amIOwner) startGameBtn.classList.remove('hidden');
+                    else overlayStatus.innerText = "Waiting for room owner to start...";
+                } else {
+                    gameOverlay.classList.add('hidden');
+                }
+
+                if (amIDrawer) {
+                    wordDisplay.innerText = currentWord;
+                    document.getElementById('hint-text').innerText = "Draw this word!";
+                    drawerTools.classList.remove('hidden');
+                } else {
+                    wordDisplay.innerText = currentWord.replace(/[a-zA-Z]/g, '_ ');
+                    document.getElementById('hint-text').innerText = getHint(currentWord, data.timeLeft);
+                    drawerTools.classList.add('hidden');
+                    if (data.canvasData && !isDrawing) {
+                        const img = new Image();
+                        img.onload = () => ctx.drawImage(img, 0, 0);
+                        img.src = data.canvasData;
+                    }
+                }
+            });
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_chat`), (snap) => {
+                chatMessages.innerHTML = '';
+                const messages = snap.docs.map(d => ({id: d.id, ...d.data()}))
+                                     .sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+                messages.slice(-30).forEach(msg => {
+                    const el = document.createElement('div');
+                    el.className = `text-sm ${msg.type === 'correct' ? 'text-green-600 font-bold bg-green-50 p-1 rounded' : 'text-gray-700'}`;
+                    el.innerText = `${msg.userName}: ${msg.text}`;
+                    chatMessages.appendChild(el);
+                });
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+            });
+        }
+
+        startGameBtn.addEventListener('click', async () => {
+            if (!amIOwner) return;
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId), {
+                status: 'playing',
+                timeLeft: 60
+            });
+        });
+
+        // --- Canvas ---
+        function resizeCanvas() {
+            const container = document.getElementById('canvas-container');
+            const dataBackup = canvas.toDataURL();
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            const img = new Image();
+            img.onload = () => ctx.drawImage(img, 0, 0);
+            img.src = dataBackup;
+        }
+
+        const getPos = (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        };
+
+        const start = (e) => { if (!amIDrawer) return; isDrawing = true; lastPos = getPos(e); };
+        const draw = (e) => {
+            if (!isDrawing || !amIDrawer) return;
+            const pos = getPos(e);
+            ctx.beginPath();
+            ctx.moveTo(lastPos.x, lastPos.y);
+            ctx.lineTo(pos.x, pos.y);
+            ctx.strokeStyle = brushColor;
+            ctx.lineWidth = document.getElementById('brush-size').value;
+            ctx.stroke();
+            lastPos = pos;
+        };
+        const stop = () => {
+            if (!isDrawing) return;
+            isDrawing = false;
+            updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId), {
+                canvasData: canvas.toDataURL('image/webp', 0.3)
+            });
+        };
+
+        canvas.addEventListener('mousedown', start);
+        canvas.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', stop);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); start(e); });
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); draw(e); });
+        canvas.addEventListener('touchend', stop);
+
+        window.setBrushColor = (c) => brushColor = c;
+        window.clearCanvasSignal = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); stop(); };
+
+        joinBtn.addEventListener('click', joinGame);
+        guessForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const txt = guessInput.value.trim();
+            if (!txt || !currentUser) return;
+            
+            let type = 'chat';
+            if (txt.toLowerCase() === currentWord.toLowerCase() && !amIDrawer) {
+                type = 'correct';
+                const pRef = doc(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_players`, currentUser.uid);
+                const s = await getDoc(pRef);
+                await updateDoc(pRef, { score: (s.data().score || 0) + 100 });
+            }
+
+            await addDoc(collection(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_chat`), {
+                userName: userDisplay.innerText,
+                text: type === 'correct' ? 'GUESSED THE WORD!' : txt,
+                type,
+                createdAt: serverTimestamp()
+            });
+            guessInput.value = '';
+        });
+
+        // Game Loop
+        setInterval(async () => {
+            if (amIOwner && currentRoomId) {
+                const gameRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId);
+                const snap = await getDoc(gameRef);
+                if (snap.exists() && snap.data().status === 'playing') {
+                    let t = snap.data().timeLeft - 1;
+                    if (t <= 0) {
+                        // Pick next drawer
+                        const playersSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', `rooms_${currentRoomId}_players`));
+                        const players = playersSnap.docs.map(d => d.id);
+                        const currentIdx = players.indexOf(snap.data().drawerId);
+                        const nextDrawer = players[(currentIdx + 1) % players.length];
+
+                        await updateDoc(gameRef, { 
+                            timeLeft: 60, 
+                            drawerId: nextDrawer,
+                            word: words[Math.floor(Math.random() * words.length)],
+                            canvasData: null
+                        });
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    } else {
+                        await updateDoc(gameRef, { timeLeft: t });
+                    }
+                }
+            }
+        }, 1000);
+
+        window.addEventListener('resize', resizeCanvas);
+    </script>
+</body>
+</html>
